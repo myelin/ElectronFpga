@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <zlib.h>
 
 #include "Velectron_sim_top.h"
 #include "Velectron_sim_top___024root.h"
@@ -92,6 +93,7 @@ void ElectronSim::tick() {
     top_->eval();
     clocks_++;
     capture_video();
+    if (on_clock) on_clock();
 }
 
 // Recover the raster position from composite sync alone, as a monitor would.
@@ -160,14 +162,56 @@ void ElectronSim::type(const std::string &text) {
     }
 }
 
-void ElectronSim::write_ppm(const std::string &path) const {
+// 8-bit palettised PNG data, with lines doubled to give about the right shape
+std::string ElectronSim::png_pixels() const {
+    std::string raw;
+    for (int y = 0; y < kHeight * 2; y++) {
+        raw += '\0'; // no filter
+        raw.append(reinterpret_cast<const char *>(&frame_[y / 2 * kWidth]), kWidth);
+    }
+    return raw;
+}
+
+static std::string be32(uint32_t v) {
+    return {char(v >> 24), char(v >> 16), char(v >> 8), char(v)};
+}
+
+void ElectronSim::write_png(const std::string &path) const {
+    const std::string raw = png_pixels();
+    uLongf n = compressBound(raw.size());
+    std::string z(n, 0);
+    compress2(reinterpret_cast<Bytef *>(&z[0]), &n, reinterpret_cast<const Bytef *>(raw.data()), raw.size(), 9);
+    z.resize(n);
+    std::string palette;
+    for (int c = 0; c < 8; c++)
+        for (int bit = 0; bit < 3; bit++) palette += c >> bit & 1 ? char(255) : '\0';
+
     std::ofstream f(path, std::ios::binary);
-    f << "P6\n" << kWidth << " " << kHeight * 2 << "\n255\n";
-    for (int y = 0; y < kHeight * 2; y++) // double up lines for a 4:3-ish picture
-        for (int x = 0; x < kWidth; x++) {
-            const uint8_t p = frame_[y / 2 * kWidth + x];
-            for (int bit = 0; bit < 3; bit++) f.put(p >> bit & 1 ? char(255) : 0);
-        }
+    f << "\x89PNG\r\n\x1a\n";
+    const auto chunk = [&](const std::string &type, const std::string &data) {
+        const std::string body = type + data;
+        f << be32(data.size()) << body
+          << be32(crc32(0, reinterpret_cast<const Bytef *>(body.data()), body.size()));
+    };
+    chunk("IHDR", be32(kWidth) + be32(kHeight * 2) + std::string("\x08\x03\0\0\0", 5));
+    chunk("PLTE", palette);
+    chunk("IDAT", z);
+    chunk("IEND", "");
+    if (!f.flush()) throw std::runtime_error("can't write " + path);
+}
+
+bool ElectronSim::matches_png(const std::string &path) const {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw std::runtime_error("can't open " + path);
+    const std::string d((std::istreambuf_iterator<char>(f)), {});
+    const size_t p = d.find("IDAT"); // write_png() only ever writes one
+    const std::string want = png_pixels();
+    std::string got(want.size(), 0);
+    uLongf n = got.size();
+    if (p == std::string::npos ||
+        uncompress(reinterpret_cast<Bytef *>(&got[0]), &n, reinterpret_cast<const Bytef *>(&d[p + 4]), d.size() - p - 4) != Z_OK)
+        throw std::runtime_error(path + " wasn't written by this program");
+    return got == want;
 }
 
 std::string ElectronSim::screen_text(int columns, int line_height) const {

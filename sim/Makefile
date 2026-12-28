@@ -1,10 +1,11 @@
 # Compile the Electron RTL to C++: VHDL --(GHDL)--> Verilog --(Verilator)--> C++
 #
-#   make        build build/libelectron_sim.a, the tests and the screenshot tool
+#   make        build build/libelectron_sim.a, the tests and the script runner
 #   make test   run the tests
+#   make elkulator   build Elkulator with an -rtl option; see README.md
 #
-# Needs ghdl, verilator, g++ and python3:
-#   apt install ghdl verilator g++ python3
+# Needs ghdl, verilator, g++, zlib and python3:
+#   apt install ghdl verilator g++ python3 zlib1g-dev
 
 B := build
 SRC := ../src/common
@@ -29,11 +30,11 @@ VLIB := $(B)/obj/V$(TOP)__ALL.a $(B)/obj/libverilated.a
 LIB := $(B)/libelectron_sim.a
 ROMS := $(B)/roms/os.rom $(B)/roms/basic.rom
 
-all: $(LIB) $(B)/test_electron $(B)/screenshot $(ROMS)
+all: $(LIB) $(B)/test_electron $(B)/run_script $(ROMS)
 
 # Each test boots its own machine, so "make -j4 test" runs them in parallel.
 TESTS := boot basic modes mode_register frame_rate
-test: $(TESTS:%=test-%)
+test: $(TESTS:%=test-%) test-tape
 $(TESTS:%=test-%): test-%: all
 	@$(B)/test_electron $(B)/roms $*
 
@@ -43,6 +44,11 @@ $(B)/T65.vhd: $(SRC)/T6502/T65.vhd
 	mkdir -p $(B)
 	sed 's/^\( *\)alu *: /\1alu_inst : /' $< > $@
 	! cmp -s $< $@
+
+test-tape: all $(B)/test.uef
+	@$(B)/run_script $(B)/roms tests/tape.script
+$(B)/test.uef: tests/make_test_uef.py
+	python3 $< $@
 
 $(B)/$(TOP).v: $(VHDL) Makefile
 	rm -rf $(B)/ghdl && mkdir -p $(B)/ghdl
@@ -62,20 +68,26 @@ $(B)/obj/libverilated.a: $(B)/obj/V$(TOP)__ALL.a ;
 $(B)/electron_sim.o: electron_sim.cpp electron_sim.h $(B)/obj/V$(TOP)__ALL.a
 	$(CXX) $(CXXFLAGS) -c -o $@ $< -I. -I$(B)/obj -isystem $(VROOT)/include -isystem $(VROOT)/include/vltstd
 
-# One self-contained archive to link into an emulator.
-$(LIB): $(B)/electron_sim.o $(VLIB)
-	rm -f $@
-	printf 'create $@\naddmod $<\n$(foreach l,$(VLIB),addlib $l\n)save\nend\n' | $(AR) -M
+$(B)/uef_tape.o: uef_tape.cpp uef_tape.h electron_sim.h
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(B)/%: tests/%.cpp electron_sim.h $(LIB)
-	$(CXX) $(CXXFLAGS) -I. -o $@ $< $(LIB) -pthread
+# One self-contained archive to link into an emulator (also needs -lz -pthread).
+$(LIB): $(B)/electron_sim.o $(B)/uef_tape.o $(VLIB)
+	rm -f $@
+	printf 'create $@\naddmod $<\naddmod $(B)/uef_tape.o\n$(foreach l,$(VLIB),addlib $l\n)save\nend\n' | $(AR) -M
+
+$(B)/%: tests/%.cpp electron_sim.h uef_tape.h $(LIB)
+	$(CXX) $(CXXFLAGS) -I. -o $@ $< $(LIB) -lz -pthread
 
 $(B)/roms/os.rom: $(SRC)/ROM/RomOS100.vhd extract_rom.py
 	mkdir -p $(@D) && python3 extract_rom.py $< $@
 $(B)/roms/basic.rom: $(SRC)/ROM/RomBasic2.vhd extract_rom.py
 	mkdir -p $(@D) && python3 extract_rom.py $< $@
 
+elkulator: $(LIB)
+	elkulator/build.sh
+
 clean:
 	rm -rf $(B)
 
-.PHONY: all test clean $(TESTS:%=test-%)
+.PHONY: all test elkulator clean test-tape $(TESTS:%=test-%)

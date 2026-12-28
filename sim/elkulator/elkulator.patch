@@ -1,0 +1,74 @@
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 87f8188..52262c0 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -23,5 +23,10 @@ elkulator_SOURCES = 2xsai.c 1770.c 6502.c adc.c adf.c config.c csw.c ddnoise.c \
+ debugger.c disc.c fdi2raw.c fdi.c firstbyte.c linux.c linux-gui.c \
+ linux-keydefine.c main.c mem.c palfilt.c parallel.c savestate.c scale2x.c \
+ serial.c socket.c sound.c soundopenal.c ssd.c tapenoise.c uef.c ula.c \
+-allegro_icon.c
++allegro_icon.c rtl.cpp
++
++# Set ELECTRON_SIM to the sim directory of ElectronFpga
++elkulator_CXXFLAGS = $(allegro_CFLAGS) -std=c++17 -I$(ELECTRON_SIM)
++elkulator_LDADD += $(ELECTRON_SIM)/build/libelectron_sim.a -lz
++elkulator_LDFLAGS = -pthread
+ 
+diff --git a/src/main.c b/src/main.c
+index ef88a38..3111f06 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -5,6 +5,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include "elk.h"
++#include "rtl.h"
+ #undef printf
+ int autoboot;
+ FILE *rlog;
+@@ -105,6 +106,7 @@ void initelk(int argc, char *argv[])
+                         printf("-serialdebug n  - set serial debugging output level to n\n");
+                         printf("-rom number rom - load rom into the numbered bank\n");
+                         printf("-debug          - start debugger\n");
++                        printf("-rtl            - run the FPGA RTL instead of the emulated 6502 and ULA\n");
+                         exit(-1);
+                 }
+                 else
+@@ -141,6 +143,10 @@ void initelk(int argc, char *argv[])
+                 {
+                         debug=debugon=1;
+                 }
++                else if (!strcasecmp(argv[c],"-rtl"))
++                {
++                        rtlmode=1;
++                }
+                 else if (tapenext)
+                    strcpy(tapename,argv[c]);
+                 else if (discnext)
+@@ -232,8 +238,12 @@ void runelk()
+         {
+                 if (drawit) drawit--;
+                 if (drawit>8 || drawit<0) drawit=0;
++                if (rtlmode) rtl_run_frame();
++                else
++                {
+                 for (c=0;c<312;c++) exec6502();
+                 if (runelkframe) exec6502();
++                }
+                 runelkframe=!runelkframe;
+                 if (resetit)
+                 {
+@@ -241,11 +251,13 @@ void runelk()
+                         resetula();
+                         resetserial();
+                         reset6502();
++                        if (rtlmode) rtl_reset(1);
+                         resetit=0;
+                 }
+                 if (break_pressed() && !oldbreak)
+                 {
+                         reset6502();
++                        if (rtlmode) rtl_reset(0);
+                 }
+                 oldbreak = break_pressed();
+                 if (wantloadstate) doloadstate();

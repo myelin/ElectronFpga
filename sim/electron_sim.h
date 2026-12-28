@@ -53,7 +53,9 @@ public:
     // Last complete frame, one byte per pixel: bit 0 red, 1 green, 2 blue.
     const std::vector<uint8_t> &frame() const { return frame_; }
     uint64_t frame_count() const { return frames_; }
-    void write_ppm(const std::string &path) const;
+    void write_png(const std::string &path) const;
+    // Is the frame identical to a picture saved by write_png()?
+    bool matches_png(const std::string &path) const;
     // Recognise text in the frame by matching pixels against the OS font.
     // Unrecognised cells come back as '~'.
     std::string screen_text(int columns, int line_height) const;
@@ -67,6 +69,9 @@ public:
     uint64_t clocks() const { return clocks_; }
     std::function<void(const BusCycle &)> on_bus_cycle;
 
+    // Called after every 16MHz clock, e.g. to drive the cassette input.
+    std::function<void()> on_clock;
+
     // Replace the built-in ROMs with an emulator's memory map.  Called exactly
     // once per CPU access to 8000-FDFF and FF00-FFFF, except for keyboard reads.
     std::function<uint8_t(uint8_t rom_latch, uint16_t addr)> on_read;
@@ -76,6 +81,7 @@ public:
     void set_nmi(bool asserted);
 
 private:
+    std::string png_pixels() const;
     uint8_t default_read(uint8_t rom_latch, uint16_t addr) const;
     void capture_video();
 

@@ -1,0 +1,7 @@
+# Load a program through the ULA's cassette input and check what it draws.
+tape ../build/test.uef
+until 5 40 10 >
+type CHAIN""\n
+until 60 40 8 LOADED FROM TAPE
+frames 5
+screen tape.png
