@@ -545,6 +545,10 @@ begin
 
     rom_latch  <= page_enable & page;
 
+    -- Must be a concurrent assignment: this is used within the clocked process
+    -- below, which would otherwise see the value from the previous write.
+    data_in_5_downto_3 <= data_in(5 downto 3);
+
     process (clk_16M00, RST_n)
     begin
 
@@ -843,7 +847,6 @@ begin
                             when x"7" =>
                                 caps_int     <= data_in(7);
                                 motor_int    <= data_in(6);
-                                data_in_5_downto_3 <= data_in(5 downto 3);
                                 case data_in_5_downto_3 is
                                 when "000" =>
                                     mode_base    <= "0110"; -- 0x3000
