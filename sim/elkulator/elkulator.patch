@@ -15,154 +15,39 @@ index 87f8188..52262c0 100644
 +elkulator_LDFLAGS = -pthread
  
 diff --git a/src/linux.c b/src/linux.c
-index 8a181ad..94fdb6e 100644
+index 8a181ad..2dc0dad 100644
 --- a/src/linux.c
 +++ b/src/linux.c
-@@ -1,66 +1,78 @@
--/*Elkulator v1.0 by Sarah Walker
--  Linux main loop*/
--#ifndef WIN32
--
--#include <allegro.h>
--#include "elk.h"
--
--char ssname[260];
--char scrshotname[260];
--char moviename[260];
--
--int fullscreen=0;
--int gotofullscreen=0;
--int videoresize=0;
--int wantloadstate=0,wantsavestate=0;
--int winsizex=640,winsizey=512;
--
--int plus3=0;
--int dfsena=0,adfsena=0;
--int turbo=0;
--int mrb=0,mrbmode=0;
--int ulamode=0;
--int drawmode=0;
--
--char discname[260];
--char discname2[260];
--int quited=0;
--int infocus=1;
--
--void native_window_close_button_handler(void)
--{
--       quited = 1;
--}
--
--void startblit()
--{
--}
--void endblit()
--{
--}
--
--int keylookup[128];
--
--int main(int argc, char *argv[])
--{
--        int ret = allegro_init();
--        if (ret != 0)
--        {
--                fprintf(stderr, "Error %d initializing Allegro.\n", ret);
--                exit(-1);
--        }
--        initelk(argc,argv);
--        set_close_button_callback(native_window_close_button_handler);
--        install_mouse();
--        while (!quited)
--        {
--                runelk();
--                if (menu_pressed()) entergui();
--        }
--        closeelk();
--        return 0;
--}
--
--END_OF_MAIN();
--
--#endif
-+/*Elkulator v1.0 by Sarah Walker
-+  Linux main loop*/
-+#ifndef WIN32
-+
-+#include <allegro.h>
-+#include "elk.h"
-+
-+char ssname[260];
-+char scrshotname[260];
-+char moviename[260];
-+
-+int fullscreen=0;
-+int gotofullscreen=0;
-+int videoresize=0;
-+int wantloadstate=0,wantsavestate=0;
-+int winsizex=640,winsizey=512;
-+
-+int plus3=0;
-+int dfsena=0,adfsena=0;
-+int turbo=0;
-+int mrb=0,mrbmode=0;
-+int ulamode=0;
-+int drawmode=0;
-+
-+char discname[260];
-+char discname2[260];
-+int quited=0;
-+int infocus=1;
-+
-+void native_window_close_button_handler(void)
-+{
-+       quited = 1;
-+}
-+
-+void startblit()
-+{
-+}
-+void endblit()
-+{
-+}
-+
-+int keylookup[128];
-+
+@@ -41,6 +41,11 @@ void endblit()
+ 
+ int keylookup[128];
+ 
 +#ifdef COMPAT_ALLEGRO_H
 +extern MENU mainmenu[];
 +void updatelinuxgui();
 +#endif
 +
-+int main(int argc, char *argv[])
-+{
-+        int ret = allegro_init();
-+        if (ret != 0)
-+        {
-+                fprintf(stderr, "Error %d initializing Allegro.\n", ret);
-+                exit(-1);
-+        }
-+        initelk(argc,argv);
-+        set_close_button_callback(native_window_close_button_handler);
-+        install_mouse();
+ int main(int argc, char *argv[])
+ {
+         int ret = allegro_init();
+@@ -52,10 +57,17 @@ int main(int argc, char *argv[])
+         initelk(argc,argv);
+         set_close_button_callback(native_window_close_button_handler);
+         install_mouse();
 +#ifdef COMPAT_ALLEGRO_H
 +        compat_set_menu(mainmenu,updatelinuxgui);
 +#endif
-+        while (!quited)
-+        {
-+                runelk();
+         while (!quited)
+         {
+                 runelk();
 +#ifdef COMPAT_ALLEGRO_H
 +                compat_run_menu();
 +#else
-+                if (menu_pressed()) entergui();
+                 if (menu_pressed()) entergui();
 +#endif
-+        }
-+        closeelk();
-+        return 0;
-+}
-+
-+END_OF_MAIN();
-+
-+#endif
+         }
+         closeelk();
+         return 0;
 diff --git a/src/main.c b/src/main.c
 index ef88a38..3111f06 100644
 --- a/src/main.c
