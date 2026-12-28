@@ -1,0 +1,202 @@
+#include "electron_sim.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
+
+#include "Velectron_sim_top.h"
+#include "Velectron_sim_top___024root.h"
+#include "verilated.h"
+
+// Name GHDL and Verilator give to RAM_32K_DualPort's memory array.
+#define SIM_RAM rootp->electron_sim_top__DOT__ula__DOT__ram_32k_gen_ram_32k__DOT__ram
+
+static void load16k(const std::string &path, std::array<uint8_t, 16384> &dest) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> d((std::istreambuf_iterator<char>(f)), {});
+    if (d.empty() || d.size() > dest.size())
+        throw std::runtime_error(path + ": missing, empty or larger than 16KB");
+    // 8KB ROMs appear twice in the 16KB slot
+    for (size_t i = 0; i < dest.size(); i++) dest[i] = d[i % d.size()];
+}
+
+ElectronSim::ElectronSim()
+    : ctx_(new VerilatedContext), top_(new Velectron_sim_top(ctx_.get())),
+      frame_(kWidth * kHeight), drawing_(kWidth * kHeight) {
+    os_.fill(0xff);
+    for (auto &r : roms_) r.fill(0xff);
+    release_all_keys();
+    top_->cas_in = 0;
+    top_->sd_miso = 1;
+    top_->ext_irq_n = 1;
+    top_->ext_nmi_n = 1;
+}
+
+ElectronSim::~ElectronSim() { top_->final(); }
+
+void ElectronSim::load_os(const std::string &path) { load16k(path, os_); }
+void ElectronSim::load_rom(int slot, const std::string &path) { load16k(path, roms_.at(slot)); }
+void ElectronSim::set_writable(int slot, bool w) { writable_.at(slot) = w; }
+
+void ElectronSim::reset(int clocks) {
+    top_->rst_n = 0;
+    run_clocks(clocks);
+    top_->rst_n = 1;
+}
+
+uint8_t ElectronSim::default_read(uint8_t latch, uint16_t a) const {
+    if (a < 0xc000) return roms_[latch][a & 0x3fff];
+    if (a < 0xfc00 || a >= 0xff00) return os_[a & 0x3fff];
+    return 0xff; // nothing is fitted at FC00-FDFF
+}
+
+void ElectronSim::tick() {
+    const bool cpu_edge = top_->bus_clken;
+    const uint16_t a = top_->bus_addr;
+
+    // Set up inputs for this clock edge.
+    if (a != kbd_addr_) {
+        kbd_addr_ = a;
+        uint8_t k = 0xf;
+        for (int row = 0; row < 14; row++)
+            if (!(a >> row & 1)) k &= keys_[row];
+        top_->kbd = k;
+    }
+    if (cpu_edge) {
+        const uint8_t latch = top_->rom_latch;
+        const bool external = a >= 0x8000 && a >> 8 != 0xfe;
+        const bool read = top_->bus_rnw;
+        // The keyboard occupies ROM slots 8 and 9.
+        const bool ula_kbd = (a & 0xc000) == 0x8000 && (latch & 0xe) == 8;
+        if (external && !ula_kbd && top_->rst_n) {
+            if (read)
+                top_->bus_din = on_read ? on_read(latch, a) : default_read(latch, a);
+            else if (on_write)
+                on_write(latch, a, top_->bus_dout);
+            else if (a < 0xc000 && writable_[latch])
+                roms_[latch][a & 0x3fff] = top_->bus_dout;
+        }
+    }
+
+    top_->clk_16M00 = 0;
+    top_->clk_cpu = 0;
+    top_->eval();
+    if (cpu_edge && on_bus_cycle && top_->rst_n) {
+        const bool read = top_->bus_rnw;
+        on_bus_cycle({clocks_, a, read ? top_->bus_rdata : top_->bus_dout, read,
+                      bool(top_->bus_sync), top_->rom_latch});
+    }
+    top_->clk_16M00 = 1;
+    top_->clk_cpu = cpu_edge;
+    top_->eval();
+    clocks_++;
+    capture_video();
+}
+
+// Recover the raster position from composite sync alone, as a monitor would.
+// Numbers are the 50Hz non-interlaced timings in ElectronULA.vhd.
+void ElectronSim::capture_video() {
+    if (++x_ == 1024) {
+        x_ = 0;
+        if (++line_ == 312) line_ = 0;
+        if (line_ == kHeight) {
+            frame_ = drawing_;
+            frames_++;
+        }
+    }
+    if (!top_->csync) {
+        if (sync_low_++ == 0 && line_ != 274) x_ = 768; // hsync leading edge
+    } else {
+        if (sync_low_ > 200) { // end of vsync
+            line_ = 276;
+            x_ = 511;
+        }
+        sync_low_ = 0;
+    }
+    if (line_ < kHeight && x_ < kWidth)
+        drawing_[line_ * kWidth + x_] = top_->red | top_->green << 1 | top_->blue << 2;
+}
+
+void ElectronSim::run_clocks(uint64_t n) {
+    while (n--) tick();
+}
+
+void ElectronSim::run_frames(int n) { run_clocks(uint64_t(n) * kClocksPerFrame); }
+
+uint8_t ElectronSim::peek(uint16_t a) const { return top_->SIM_RAM[a & 0x7fff]; }
+void ElectronSim::poke(uint16_t a, uint8_t v) { top_->SIM_RAM[a & 0x7fff] = v; }
+
+void ElectronSim::set_key(int row, int col, bool down) {
+    if (down) keys_.at(row) &= ~(1 << col);
+    else keys_.at(row) |= 1 << col;
+    kbd_addr_ = -1;
+}
+
+void ElectronSim::release_all_keys() {
+    keys_.fill(0xf);
+    kbd_addr_ = -1;
+}
+
+void ElectronSim::type(const std::string &text) {
+    // Indexed by row * 4 + column, unshifted then shifted.
+    static const char *const plain = "\0\0\0 \0\0\n\x7f-\0:\0" "0p;/9ol.8ik,7ujm6yhn5tgb4rfv3edc2wsx1qaz";
+    static const char *const shifted = "\0\0\0\0\0\0\0\0=\0*\0@\0+?)\0\0>(\0\0<'\0\0\0&\0\0\0%\0\0\0$\0\0\0#\0\0\0\"\0\0\0!\0\0\0";
+    for (char c : text) {
+        // Caps Lock is on after a reset, so letters come out in upper case.
+        const char want = c >= 'A' && c <= 'Z' ? c + 32 : c;
+        int key = -1;
+        bool shift = false;
+        for (int i = 0; i < 52 && want; i++) {
+            if (plain[i] == want) key = i;
+            if (shifted[i] == want) key = i, shift = true;
+        }
+        if (key < 0) throw std::runtime_error(std::string("can't type '") + c + "'");
+        set_key(13, 3, shift);
+        set_key(key / 4, key % 4, true);
+        run_frames(3);
+        release_all_keys();
+        run_frames(3);
+    }
+}
+
+void ElectronSim::write_ppm(const std::string &path) const {
+    std::ofstream f(path, std::ios::binary);
+    f << "P6\n" << kWidth << " " << kHeight * 2 << "\n255\n";
+    for (int y = 0; y < kHeight * 2; y++) // double up lines for a 4:3-ish picture
+        for (int x = 0; x < kWidth; x++) {
+            const uint8_t p = frame_[y / 2 * kWidth + x];
+            for (int bit = 0; bit < 3; bit++) f.put(p >> bit & 1 ? char(255) : 0);
+        }
+}
+
+std::string ElectronSim::screen_text(int columns, int line_height) const {
+    const int cw = kWidth / columns;
+    std::string out;
+    for (int y = 0; y + 8 <= kHeight; y += line_height) {
+        std::string row;
+        for (int cx = 0; cx < columns; cx++) {
+            uint8_t cell[8];
+            for (int l = 0; l < 8; l++) {
+                cell[l] = 0;
+                for (int b = 0; b < 8; b++)
+                    if (frame_[(y + l) * kWidth + cx * cw + b * cw / 8]) cell[l] |= 0x80 >> b;
+            }
+            char found = '~';
+            for (int c = 32; c < 127 && found == '~'; c++) // font is at C000 in the OS
+                if (!memcmp(cell, &os_[(c - 32) * 8], 8)) found = char(c);
+            row += found;
+        }
+        row.erase(row.find_last_not_of(' ') + 1);
+        out += row + "\n";
+    }
+    return out;
+}
+
+bool ElectronSim::sound() const { return top_->sound; }
+bool ElectronSim::motor() const { return top_->motor; }
+bool ElectronSim::caps() const { return top_->caps; }
+void ElectronSim::set_cassette_in(bool level) { top_->cas_in = level; }
+void ElectronSim::set_irq(bool a) { top_->ext_irq_n = !a; }
+void ElectronSim::set_nmi(bool a) { top_->ext_nmi_n = !a; }
+bool ElectronSim::cassette_out() const { return top_->cas_out; }
