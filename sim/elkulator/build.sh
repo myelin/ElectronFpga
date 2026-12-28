@@ -18,8 +18,12 @@ if [ ! -d "$dest" ]; then
     rm -rf "$dest.tmp"
     git clone -q https://github.com/stardot/elkulator "$dest.tmp"
     git -C "$dest.tmp" checkout -q $commit
-    git -C "$dest.tmp" apply "$here/elkulator.patch"
     mv "$dest.tmp" "$dest"
+fi
+if ! cmp -s "$here/elkulator.patch" "$dest/applied.patch"; then
+    git -C "$dest" checkout -q -- src
+    git -C "$dest" apply "$here/elkulator.patch"
+    cp "$here/elkulator.patch" "$dest/applied.patch"
 fi
 cp "$here/rtl.cpp" "$here/rtl.h" "$dest/src/"
 

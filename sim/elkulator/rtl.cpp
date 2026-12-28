@@ -3,14 +3,21 @@
  * The RTL (see electron_sim.h) handles everything below 8000, the keyboard
  * matrix and FExx.  Elkulator still provides paged ROMs, cartridges, the OS ROM,
  * expansion hardware at FC00-FDFF, the window, the keyboard and the sound output.
+ *
+ * If it was built with BOARD=1, the board has its own ROMs, sideways RAM and expansion
+ * hardware too, and Elkulator only provides what the board doesn't.
  */
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
+#include "board.h"
 #include "electron_sim.h"
+#include "tcp_serial.h"
 #include "uef_tape.h"
 
 #include <allegro.h> /* before elk.h, which would wrap it in extern "C" */
@@ -34,6 +41,8 @@ int rtlmode = 0;
 static std::unique_ptr<ElectronSim> sim;
 static UefTape tape;
 static std::string tape_file;
+static std::string flash_file, sd_file, serial_port;
+static TcpSerial serial;
 static int nmi_cycles; // CPU cycles left with NMI asserted
 static int sound_high; // clocks for which the sound output was high
 
@@ -80,6 +89,7 @@ static void on_clock()
         sound_high += sim->sound();
         const uint64_t t = sim->clocks();
         if (!(t & 63)) poll_hardware(8);
+        if (!(t & 16383) && !serial_port.empty()) serial.poll(sim->board()->mcu);
         if (!(t & 511)) // 31250Hz, two samples per line as in yield()
         {
                 addsnd(sound_high * 0x7F / 512);
@@ -88,11 +98,48 @@ static void on_clock()
         }
 }
 
+int rtl_option(const char *name, const char *value)
+{
+        if (!strcmp(name, "-board-flash"))       flash_file = value;
+        else if (!strcmp(name, "-board-sd"))     sd_file = value;
+        else if (!strcmp(name, "-board-serial")) serial_port = value;
+        else return 0;
+        return 1;
+}
+
+static void set_up_board()
+{
+        static bool listening;
+        Board *const board = sim->board();
+        if (!board)
+        {
+                if (flash_file.empty() && sd_file.empty() && serial_port.empty()) return;
+                throw std::runtime_error("the -board options need this to be built with BOARD=1");
+        }
+        if (!flash_file.empty()) board->flash.load(flash_file);
+        if (!sd_file.empty()) board->sd.insert(sd_file);
+        if (!serial_port.empty() && !listening)
+        {
+                const int port = serial.listen(atoi(serial_port.c_str()));
+                fprintf(stderr, "Serial port is on 127.0.0.1 port %d\n", port);
+                listening = true;
+        }
+}
+
 void rtl_reset(int power_on)
 {
         if (power_on || !sim)
         {
                 sim.reset(new ElectronSim);
+                try
+                {
+                        set_up_board();
+                }
+                catch (std::exception &e)
+                {
+                        fprintf(stderr, "RTL: %s\n", e.what());
+                        exit(1);
+                }
                 sim->on_clock = on_clock;
                 sim->on_read = [](uint8_t latch, uint16_t addr) {
                         select_rom(latch);

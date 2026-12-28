@@ -49,7 +49,7 @@ index 8a181ad..2dc0dad 100644
          closeelk();
          return 0;
 diff --git a/src/main.c b/src/main.c
-index ef88a38..3111f06 100644
+index ef88a38..6de514a 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -5,6 +5,7 @@
@@ -60,15 +60,19 @@ index ef88a38..3111f06 100644
  #undef printf
  int autoboot;
  FILE *rlog;
-@@ -105,6 +106,7 @@ void initelk(int argc, char *argv[])
+@@ -105,6 +106,11 @@ void initelk(int argc, char *argv[])
                          printf("-serialdebug n  - set serial debugging output level to n\n");
                          printf("-rom number rom - load rom into the numbered bank\n");
                          printf("-debug          - start debugger\n");
 +                        printf("-rtl            - run the FPGA RTL instead of the emulated 6502 and ULA\n");
++                        printf("With -rtl, if it was built with BOARD=1:\n");
++                        printf("-board-flash file  - contents of the upgrade board's flash\n");
++                        printf("-board-sd file     - SD card image; writes go to the file\n");
++                        printf("-board-serial port - connect its serial port to this TCP port\n");
                          exit(-1);
                  }
                  else
-@@ -141,6 +143,10 @@ void initelk(int argc, char *argv[])
+@@ -141,6 +147,14 @@ void initelk(int argc, char *argv[])
                  {
                          debug=debugon=1;
                  }
@@ -76,10 +80,14 @@ index ef88a38..3111f06 100644
 +                {
 +                        rtlmode=1;
 +                }
++                else if (c+1<argc && rtl_option(argv[c],argv[c+1]))
++                {
++                        c++;
++                }
                  else if (tapenext)
                     strcpy(tapename,argv[c]);
                  else if (discnext)
-@@ -232,8 +238,12 @@ void runelk()
+@@ -232,8 +246,12 @@ void runelk()
          {
                  if (drawit) drawit--;
                  if (drawit>8 || drawit<0) drawit=0;
@@ -92,7 +100,7 @@ index ef88a38..3111f06 100644
                  runelkframe=!runelkframe;
                  if (resetit)
                  {
-@@ -241,11 +251,13 @@ void runelk()
+@@ -241,11 +259,13 @@ void runelk()
                          resetula();
                          resetserial();
                          reset6502();

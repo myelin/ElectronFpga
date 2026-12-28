@@ -4,6 +4,7 @@
 //
 // Script commands, one per line (paths are relative to the script):
 //   rom <slot> <file>         fit a ROM
+//   reset                     press Break
 //   tape <file.uef>           put a tape in the cassette recorder
 //   frames <n>                run for n frames (50 per second)
 //   type <text>               type at the keyboard; \n is RETURN
@@ -13,6 +14,10 @@
 //   tapeend <seconds>         run until the tape has finished, or fail
 //   screen <file.png>         compare the screen with a reference picture;
 //                             --update (re)creates the references instead
+//
+// and, if it was built with BOARD=1:
+//   mgc <bank> <slot> <file>  put a ROM for slot 2 or 3 in the Mega Games Cartridge
+//   sd <file.img>             insert an SD card; the file won't be changed
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -21,8 +26,13 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "board.h"
 #include "electron_sim.h"
 #include "uef_tape.h"
+
+static void need_board(ElectronSim &e) {
+    if (!e.board()) throw std::runtime_error("needs BOARD=1");
+}
 
 static std::string slurp(const std::string &path) {
     std::ifstream f(path, std::ios::binary);
@@ -39,6 +49,7 @@ static void run(const std::string &romdir, const std::string &script, bool updat
     e.load_os(romdir + "/os.rom");
     e.load_rom(10, romdir + "/basic.rom");
     e.load_rom(11, romdir + "/basic.rom");
+    if (e.board()) e.board()->flash.load(romdir + "/mode7font.rom", Board::kMode7Font);
     e.reset();
 
     std::istringstream lines(slurp(script));
@@ -52,6 +63,19 @@ static void run(const std::string &romdir, const std::string &script, bool updat
         if (cmd == "rom") {
             in >> a; rest();
             e.load_rom(a, dir + arg);
+        } else if (cmd == "reset") {
+            e.reset();
+        } else if (cmd == "mgc") {
+            in >> a >> b; rest();
+            need_board(e);
+            if (a < 0 || a > 127 || (b != 2 && b != 3)) throw std::runtime_error("bad bank or slot");
+            if (slurp(dir + arg).size() > Board::kRomSize) throw std::runtime_error(arg + " is over 16KB");
+            e.board()->flash.load(dir + arg, Board::mgc_address(a, b));
+        } else if (cmd == "sd") {
+            rest();
+            need_board(e);
+            const std::string image = slurp(dir + arg);
+            e.board()->sd.insert(std::vector<uint8_t>(image.begin(), image.end()));
         } else if (cmd == "tape") {
             rest();
             tape.load(dir + arg);

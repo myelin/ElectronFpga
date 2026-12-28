@@ -4,6 +4,7 @@ extern "C" {
 #endif
 
 extern int rtlmode;
+int rtl_option(const char *name, const char *value); /* returns whether it is one */
 void rtl_reset(int power_on);
 void rtl_run_frame();
 
