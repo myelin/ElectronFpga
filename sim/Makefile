@@ -4,8 +4,7 @@
 #   make test   run the tests
 #   make elkulator   build Elkulator with an -rtl option; see README.md
 #
-# Needs ghdl, verilator, g++, zlib and python3:
-#   apt install ghdl verilator g++ python3 zlib1g-dev
+# Needs ghdl, verilator, a C++17 compiler, zlib and python3; see README.md.
 
 B := build
 SRC := ../src/common
@@ -26,7 +25,6 @@ VHDL := \
 GHDLFLAGS := --std=93c -fsynopsys -fexplicit --workdir=$(B)/ghdl
 CXXFLAGS := -O2 -std=c++17 -Wall
 VROOT := $(shell verilator --getenv VERILATOR_ROOT)
-VLIB := $(B)/obj/V$(TOP)__ALL.a $(B)/obj/libverilated.a
 LIB := $(B)/libelectron_sim.a
 ROMS := $(B)/roms/os.rom $(B)/roms/basic.rom
 
@@ -63,8 +61,6 @@ $(B)/obj/V$(TOP)__ALL.a: $(B)/$(TOP).v rtl/public.vlt
 		--default-language 1364-2005 -Wno-fatal -Wno-lint -Wno-style \
 		-CFLAGS "-O3" --top-module $(TOP) --Mdir $(B)/obj rtl/public.vlt $<
 
-$(B)/obj/libverilated.a: $(B)/obj/V$(TOP)__ALL.a ;
-
 $(B)/electron_sim.o: electron_sim.cpp electron_sim.h $(B)/obj/V$(TOP)__ALL.a
 	$(CXX) $(CXXFLAGS) -c -o $@ $< -I. -I$(B)/obj -isystem $(VROOT)/include -isystem $(VROOT)/include/vltstd
 
@@ -72,9 +68,9 @@ $(B)/uef_tape.o: uef_tape.cpp uef_tape.h electron_sim.h
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 # One self-contained archive to link into an emulator (also needs -lz -pthread).
-$(LIB): $(B)/electron_sim.o $(B)/uef_tape.o $(VLIB)
+$(LIB): $(B)/electron_sim.o $(B)/uef_tape.o $(B)/obj/V$(TOP)__ALL.a
 	rm -f $@
-	printf 'create $@\naddmod $<\naddmod $(B)/uef_tape.o\n$(foreach l,$(VLIB),addlib $l\n)save\nend\n' | $(AR) -M
+	$(AR) rcs $@ $(B)/electron_sim.o $(B)/uef_tape.o $(B)/obj/*.o
 
 $(B)/%: tests/%.cpp electron_sim.h uef_tape.h $(LIB)
 	$(CXX) $(CXXFLAGS) -I. -o $@ $< $(LIB) -lz -pthread
