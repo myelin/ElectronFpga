@@ -244,3 +244,6 @@ void ElectronSim::set_cassette_in(bool level) { top_->cas_in = level; }
 void ElectronSim::set_irq(bool a) { top_->ext_irq_n = !a; }
 void ElectronSim::set_nmi(bool a) { top_->ext_nmi_n = !a; }
 bool ElectronSim::cassette_out() const { return top_->cas_out; }
+
+// Some builds of Verilator's runtime expect the application to provide this.
+double sc_time_stamp() { return 0; }

@@ -22,6 +22,7 @@ VHDL := \
 	$(SRC)/ElectronULA.vhd \
 	rtl/$(TOP).vhd
 
+GHDL ?= ghdl
 GHDLFLAGS := --std=93c -fsynopsys -fexplicit --workdir=$(B)/ghdl
 CXXFLAGS := -O2 -std=c++17 -Wall
 VROOT := $(shell verilator --getenv VERILATOR_ROOT)
@@ -50,8 +51,8 @@ $(B)/test.uef: tests/make_test_uef.py
 
 $(B)/$(TOP).v: $(VHDL) Makefile
 	rm -rf $(B)/ghdl && mkdir -p $(B)/ghdl
-	ghdl -a $(GHDLFLAGS) -Wno-hide $(VHDL)
-	ghdl --synth $(GHDLFLAGS) -Wno-nowrite --out=verilog $(TOP) > $@.tmp
+	$(GHDL) -a $(GHDLFLAGS) -Wno-hide $(VHDL)
+	$(GHDL) --synth $(GHDLFLAGS) -Wno-nowrite --out=verilog $(TOP) > $@.tmp
 	mv $@.tmp $@
 
 # Signals called "do" and "break" are only legal in plain Verilog, hence the
@@ -80,7 +81,7 @@ $(B)/roms/os.rom: $(SRC)/ROM/RomOS100.vhd extract_rom.py
 $(B)/roms/basic.rom: $(SRC)/ROM/RomBasic2.vhd extract_rom.py
 	mkdir -p $(@D) && python3 extract_rom.py $< $@
 
-elkulator: $(LIB)
+elkulator: $(LIB) $(B)/roms/os.rom $(B)/roms/basic.rom
 	elkulator/build.sh
 
 clean:

@@ -7,8 +7,16 @@ run inside an emulator:
 
 The VHDL in `../src` stays the only source; the Verilog is generated.
 
+On Linux:
+
     apt install ghdl verilator g++ python3 zlib1g-dev
     make -j4 test
+
+On macOS, install the Xcode command line tools and `brew install verilator`.
+Homebrew no longer has GHDL, so get it from its
+[releases](https://github.com/ghdl/ghdl/releases) and say where it is:
+
+    make -j4 test GHDL=/opt/ghdl/bin/ghdl
 
 ## What is simulated
 
@@ -39,12 +47,14 @@ deterministic.
 
 ## Elkulator
 
-    apt install autoconf automake liballegro4-dev libopenal-dev libalut-dev
-    make elkulator
+    apt install autoconf automake liballegro4-dev libopenal-dev libalut-dev   # Linux
+    brew install allegro freealut                                             # macOS
+    make elkulator   # with GHDL=... as above on macOS
 
 builds [Elkulator](https://github.com/stardot/elkulator) in `build/elkulator`
-with the patch in `elkulator/`. Put its ROMs in `build/elkulator/roms` (see its
-`Readme-ROMS.txt`), then:
+with the patch in `elkulator/`. The OS and BASIC ROMs come from `../src`; blank
+files stand in for the others, so replace those in `build/elkulator/roms` to use
+expansions (see `Readme-ROMS.txt`). Then:
 
     cd build/elkulator
     ./elkulator -rtl -tape game.uef
@@ -53,6 +63,11 @@ With `-rtl` the 6502, ULA and main RAM are the RTL; paged ROMs, cartridges and
 expansion hardware are Elkulator's. Save states, movies, the debugger, CSW tapes,
 fast tape loading and saving to tape don't work in this mode, and discs are
 untested.
+
+Elkulator needs Allegro 4, which doesn't support current versions of macOS. There,
+it is built against `elkulator/allegro5`, which provides the parts of Allegro 4
+that Elkulator uses on top of Allegro 5. The menus are in the menu bar, rather
+than opened with the Menu key.
 
 ## Using the library elsewhere
 
