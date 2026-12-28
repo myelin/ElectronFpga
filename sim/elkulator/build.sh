@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fetch Elkulator and build it with the RTL linked in.  Run "make elkulator" in
-# the sim directory, which builds the RTL library first.
+# the sim directory, which builds the RTL library first and passes its path.
 #
 # Linux needs: apt install autoconf automake liballegro4-dev libopenal-dev libalut-dev zlib1g-dev
 # macOS needs: brew install allegro freealut
@@ -10,6 +10,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 sim=$(dirname "$here")
+lib=${1:-$sim/build/libelectron_sim.a}
 dest=$sim/build/elkulator
 commit=6cab45a
 
@@ -43,7 +44,9 @@ if [ "$(uname)" = Darwin ]; then
     done
     cc $flags -std=gnu17 -c "$here/allegro5/compat.c" -o obj/compat.c.o
     c++ $flags -std=c++17 -I"$sim" -c src/rtl.cpp -o obj/rtl.cpp.o
-    c++ obj/*.o "$sim/build/libelectron_sim.a" -o elkulator \
+    # allegro_main looks up a symbol in the program, which link-time optimization
+    # would otherwise remove.
+    c++ obj/*.o "$lib" -o elkulator -Wl,-export_dynamic \
         -L"$brew/lib" -lallegro -lallegro_main -lallegro_font -lallegro_dialog \
         -lalut -framework OpenAL -framework CoreGraphics -lz
     exit
@@ -55,4 +58,4 @@ if [ ! -f Makefile ]; then
 fi
 # The library isn't a dependency that automake knows about, so always relink.
 rm -f src/elkulator elkulator
-make ELECTRON_SIM="$sim"
+make ELECTRON_SIM="$sim" ELECTRON_LIB="$lib"

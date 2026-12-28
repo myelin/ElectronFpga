@@ -18,6 +18,16 @@ Homebrew no longer has GHDL, so get it from its
 
     make -j4 test GHDL=/opt/ghdl/bin/ghdl
 
+### A faster build
+
+    make -j4 test PGO=1
+
+builds in `build/pgo` with link-time and profile-guided optimization, which is
+about 20% faster. It builds the simulator twice, and runs the tape test in between
+to find out which code matters, so that test has to pass. It works with
+`make elkulator` too. It needs clang and `llvm-profdata`, which are part of the
+command line tools on macOS; it hasn't been tried on Linux.
+
 ## What is simulated
 
 `rtl/electron_sim_top.vhd` connects the T65 to `ElectronULA.vhd`, with the

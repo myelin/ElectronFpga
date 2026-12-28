@@ -9,9 +9,9 @@ index 87f8188..52262c0 100644
 -allegro_icon.c
 +allegro_icon.c rtl.cpp
 +
-+# Set ELECTRON_SIM to the sim directory of ElectronFpga
++# Set ELECTRON_SIM to the sim directory of ElectronFpga, and ELECTRON_LIB to the library
 +elkulator_CXXFLAGS = $(allegro_CFLAGS) -std=c++17 -I$(ELECTRON_SIM)
-+elkulator_LDADD += $(ELECTRON_SIM)/build/libelectron_sim.a -lz
++elkulator_LDADD += $(ELECTRON_LIB) -lz
 +elkulator_LDFLAGS = -pthread
  
 diff --git a/src/linux.c b/src/linux.c
