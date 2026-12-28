@@ -1128,7 +1128,7 @@ begin
                             -- Increment address for next read
                             char_rom_addr <= char_rom_addr + 1;
                             char_rom_state <= "00";
-                        when "11" =>
+                        when others =>
                             -- Unused
                     end case;
                 end if;
