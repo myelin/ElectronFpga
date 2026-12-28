@@ -4,25 +4,34 @@
 #   make test   run the tests
 #   make elkulator   build Elkulator with an -rtl option; see README.md
 #
-# Add PGO=1 to any of these for a slower build of a faster simulator; see README.md.
+# Options, for any of these; see README.md:
+#   PGO=1            slower build of a faster simulator
+#   MMC=1            include the SD card interface, which is slower
+#   STEP=verilator   use Verilator's own scheduler, which is much slower
 #
 # Needs ghdl, verilator, a C++17 compiler, zlib and python3; see README.md.
 
-# Generated files that are the same however the C++ is compiled go in G, and
-# everything else in B.
+# Each combination of options is built in its own directory, B.  Files that don't
+# depend on the options go in G.
 G := build
-ifeq ($(PGO),)
-B := build
-else ifeq ($(PGO),1)
+ifneq ($(filter-out 1,$(MMC)),)
+$(error MMC must be 1 or unset)
+endif
+ifneq ($(filter-out verilator,$(STEP)),)
+$(error STEP must be verilator or unset)
+endif
+ifneq ($(filter-out 1 train,$(PGO)),)
+$(error PGO must be 1 or unset)
+endif
+VARIANT := $(if $(MMC),-mmc)$(if $(STEP),-verilator)
+B := $(patsubst build/-%,build/%,build/$(VARIANT)$(if $(PGO),-pgo)$(if $(filter train,$(PGO)),-train))
+B := $(patsubst %/,%,$(B))
+ifeq ($(PGO),1)
 # Optimize across source files, using the profile that PGO=train records.
-B := build/pgo
 PROFILE := $(B)/electron_sim.profdata
 OPTFLAGS := -flto -fprofile-instr-use=$(abspath $(PROFILE))
 else ifeq ($(PGO),train)
-B := build/pgo-train
 OPTFLAGS := -fprofile-instr-generate
-else
-$(error PGO must be 1 or unset)
 endif
 
 SRC := ../src/common
@@ -41,8 +50,10 @@ VHDL := \
 	rtl/$(TOP).vhd
 
 GHDL ?= ghdl
-GHDLFLAGS := --std=93c -fsynopsys -fexplicit --workdir=$(G)/ghdl
-CXXFLAGS := -O2 -std=c++17 -Wall $(OPTFLAGS)
+# The Verilog only depends on MMC.
+V := $(G)$(if $(MMC),/mmc)
+GHDLFLAGS := --std=93c -fsynopsys -fexplicit --workdir=$(V)/ghdl
+CXXFLAGS := -O2 -std=c++17 -Wall $(OPTFLAGS) $(if $(STEP),-DVERILATOR_STEP)
 VROOT := $(shell verilator --getenv VERILATOR_ROOT)
 LIB := $(B)/libelectron_sim.a
 ROMS := $(G)/roms/os.rom $(G)/roms/basic.rom
@@ -50,7 +61,7 @@ ROMS := $(G)/roms/os.rom $(G)/roms/basic.rom
 all: $(LIB) $(B)/test_electron $(B)/run_script $(ROMS)
 
 # Each test boots its own machine, so "make -j4 test" runs them in parallel.
-TESTS := boot basic modes mode_register frame_rate
+TESTS := boot basic modes mode_register frame_rate stepping
 test: $(TESTS:%=test-%) test-tape
 $(TESTS:%=test-%): test-%: all
 	@$(B)/test_electron $(G)/roms $*
@@ -67,22 +78,25 @@ test-tape: all $(G)/test.uef
 $(G)/test.uef: tests/make_test_uef.py
 	python3 $< $@
 
-$(G)/$(TOP).v: $(VHDL) Makefile
-	rm -rf $(G)/ghdl && mkdir -p $(G)/ghdl
+$(V)/$(TOP).v: $(VHDL) Makefile
+	rm -rf $(V)/ghdl && mkdir -p $(V)/ghdl
 	$(GHDL) -a $(GHDLFLAGS) -Wno-hide $(VHDL)
-	$(GHDL) --synth $(GHDLFLAGS) -Wno-nowrite --out=verilog $(TOP) > $@.tmp
+	$(GHDL) --synth $(GHDLFLAGS) -Wno-nowrite --out=verilog $(if $(MMC),-gIncludeMMC=true) $(TOP) > $@.tmp
 	mv $@.tmp $@
 
 # Signals called "do" and "break" are only legal in plain Verilog, hence the
 # language option.
-$(B)/obj/V$(TOP)__ALL.a: $(G)/$(TOP).v rtl/public.vlt $(PROFILE)
+$(B)/obj/V$(TOP)__ALL.a: $(V)/$(TOP).v rtl/public.vlt $(PROFILE)
 	mkdir -p $(B)
 	verilator --cc --build -j 0 -O3 --x-assign fast --x-initial fast \
 		--default-language 1364-2005 -Wno-fatal -Wno-lint -Wno-style \
 		-CFLAGS "-O3 $(OPTFLAGS)" --top-module $(TOP) --Mdir $(B)/obj rtl/public.vlt $<
 
-$(B)/electron_sim.o: electron_sim.cpp electron_sim.h $(B)/obj/V$(TOP)__ALL.a
-	$(CXX) $(CXXFLAGS) -c -o $@ $< -I. -I$(B)/obj -isystem $(VROOT)/include -isystem $(VROOT)/include/vltstd
+$(B)/step.h: gen_step.py $(B)/obj/V$(TOP)__ALL.a
+	python3 $< $(B)/obj $@
+
+$(B)/electron_sim.o: electron_sim.cpp electron_sim.h $(B)/obj/V$(TOP)__ALL.a $(if $(STEP),,$(B)/step.h)
+	$(CXX) $(CXXFLAGS) -c -o $@ $< -I. -I$(B) -I$(B)/obj -isystem $(VROOT)/include -isystem $(VROOT)/include/vltstd
 
 $(B)/uef_tape.o: uef_tape.cpp uef_tape.h electron_sim.h $(PROFILE)
 	mkdir -p $(B)
@@ -91,11 +105,11 @@ $(B)/uef_tape.o: uef_tape.cpp uef_tape.h electron_sim.h $(PROFILE)
 ifeq ($(PGO),1)
 # Record which code runs often while the tape test loads and runs a program.
 LLVM_PROFDATA ?= $(if $(filter Darwin,$(shell uname)),xcrun )llvm-profdata
-$(PROFILE): $(G)/$(TOP).v rtl/public.vlt electron_sim.cpp uef_tape.cpp electron_sim.h uef_tape.h \
+$(PROFILE): $(V)/$(TOP).v rtl/public.vlt electron_sim.cpp uef_tape.cpp electron_sim.h uef_tape.h \
 		tests/run_script.cpp tests/tape.script $(ROMS) $(G)/test.uef
 	rm -rf $(B)/obj && mkdir -p $(B)
-	$(MAKE) PGO=train build/pgo-train/run_script
-	LLVM_PROFILE_FILE=$(B)/train.profraw build/pgo-train/run_script $(G)/roms tests/tape.script
+	$(MAKE) PGO=train $(B)-train/run_script
+	LLVM_PROFILE_FILE=$(B)/train.profraw $(B)-train/run_script $(G)/roms tests/tape.script
 	$(LLVM_PROFDATA) merge -o $@ $(B)/train.profraw
 endif
 

@@ -9,6 +9,9 @@
 #include "Velectron_sim_top.h"
 #include "Velectron_sim_top___024root.h"
 #include "verilated.h"
+#ifndef VERILATOR_STEP
+#include "step.h"
+#endif
 
 // Name GHDL and Verilator give to RAM_32K_DualPort's memory array.
 #define SIM_RAM rootp->electron_sim_top__DOT__ula__DOT__ram_32k_gen_ram_32k__DOT__ram
@@ -40,10 +43,27 @@ void ElectronSim::load_os(const std::string &path) { load16k(path, os_); }
 void ElectronSim::load_rom(int slot, const std::string &path) { load16k(path, roms_.at(slot)); }
 void ElectronSim::set_writable(int slot, bool w) { writable_.at(slot) = w; }
 
+// tick() doesn't keep Verilator's record of the previous clock and reset levels up
+// to date.  Do that before relying on it to spot an edge.
+void ElectronSim::sync_verilator() {
+    if (!clocks_) return;
+    top_->clk_16M00 = 0;
+    top_->clk_cpu = 0;
+    top_->eval();
+}
+
+void ElectronSim::set_verilator_step(bool on) {
+    sync_verilator();
+    verilator_step_ = on;
+    inputs_changed_ = true;
+}
+
 void ElectronSim::reset(int clocks) {
+    sync_verilator();
     top_->rst_n = 0;
     run_clocks(clocks);
     top_->rst_n = 1;
+    inputs_changed_ = true;
 }
 
 uint8_t ElectronSim::default_read(uint8_t latch, uint16_t a) const {
@@ -63,6 +83,7 @@ void ElectronSim::tick() {
         for (int row = 0; row < 14; row++)
             if (!(a >> row & 1)) k &= keys_[row];
         top_->kbd = k;
+        inputs_changed_ = true;
     }
     if (cpu_edge) {
         const uint8_t latch = top_->rom_latch;
@@ -71,26 +92,46 @@ void ElectronSim::tick() {
         // The keyboard occupies ROM slots 8 and 9.
         const bool ula_kbd = (a & 0xc000) == 0x8000 && (latch & 0xe) == 8;
         if (external && !ula_kbd && top_->rst_n) {
-            if (read)
+            if (read) {
                 top_->bus_din = on_read ? on_read(latch, a) : default_read(latch, a);
-            else if (on_write)
+                inputs_changed_ = true;
+            } else if (on_write)
                 on_write(latch, a, top_->bus_dout);
             else if (a < 0xc000 && writable_[latch])
                 roms_[latch][a & 0x3fff] = top_->bus_dout;
         }
     }
 
-    top_->clk_16M00 = 0;
-    top_->clk_cpu = 0;
-    top_->eval();
-    if (cpu_edge && on_bus_cycle && top_->rst_n) {
+    const auto report = [&] {
+        if (!cpu_edge || !on_bus_cycle || !top_->rst_n) return;
         const bool read = top_->bus_rnw;
         on_bus_cycle({clocks_, a, read ? top_->bus_rdata : top_->bus_dout, read,
                       bool(top_->bus_sync), top_->rom_latch});
+    };
+
+#ifndef VERILATOR_STEP
+    if (top_->rst_n && !verilator_step_) {
+        // Everything happens on the rising edge, except for resets, so run its logic
+        // directly.  See gen_step.py.
+        auto *const root = top_->rootp;
+        if (inputs_changed_) {
+            inputs_changed_ = false;
+            STEP_EVAL_ICO(root, 0);
+        }
+        report();
+        root->__VnbaTriggered[0] = cpu_edge ? kTrigClock | kTrigCpu : kTrigClock;
+        STEP_EVAL_NBA(root);
+    } else
+#endif
+    {
+        top_->clk_16M00 = 0;
+        top_->clk_cpu = 0;
+        top_->eval();
+        report();
+        top_->clk_16M00 = 1;
+        top_->clk_cpu = cpu_edge;
+        top_->eval();
     }
-    top_->clk_16M00 = 1;
-    top_->clk_cpu = cpu_edge;
-    top_->eval();
     clocks_++;
     capture_video();
     if (on_clock) on_clock();
@@ -240,9 +281,19 @@ std::string ElectronSim::screen_text(int columns, int line_height) const {
 bool ElectronSim::sound() const { return top_->sound; }
 bool ElectronSim::motor() const { return top_->motor; }
 bool ElectronSim::caps() const { return top_->caps; }
-void ElectronSim::set_cassette_in(bool level) { top_->cas_in = level; }
-void ElectronSim::set_irq(bool a) { top_->ext_irq_n = !a; }
-void ElectronSim::set_nmi(bool a) { top_->ext_nmi_n = !a; }
+void ElectronSim::set_cassette_in(bool level) {
+    if (top_->cas_in == level) return;
+    top_->cas_in = level;
+    inputs_changed_ = true;
+}
+void ElectronSim::set_irq(bool a) {
+    top_->ext_irq_n = !a;
+    inputs_changed_ = true;
+}
+void ElectronSim::set_nmi(bool a) {
+    top_->ext_nmi_n = !a;
+    inputs_changed_ = true;
+}
 bool ElectronSim::cassette_out() const { return top_->cas_out; }
 
 // Some builds of Verilator's runtime expect the application to provide this.

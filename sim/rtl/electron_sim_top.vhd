@@ -9,6 +9,10 @@ library ieee;
 use ieee.std_logic_1164.all;
 
 entity electron_sim_top is
+    generic (
+        -- The 6522 at FCB0 that drives the SD card
+        IncludeMMC  : boolean := false
+    );
     port (
         clk_16M00   : in  std_logic;
         -- The same clock, but only pulsed when bus_clken is set.  All of T65's
@@ -97,7 +101,7 @@ begin
 
     ula : entity work.ElectronULA
     generic map (
-        IncludeMMC       => true,
+        IncludeMMC       => IncludeMMC,
         Include32KRAM    => true,
         IncludeVGA       => false,
         IncludeJafaMode7 => false,

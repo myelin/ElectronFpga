@@ -39,6 +39,9 @@ public:
 
     void reset(int clocks = 64);
     void tick(); // one 16MHz clock
+    // Use Verilator's own scheduler, which is much slower.  Only for checking that
+    // the results are the same.
+    void set_verilator_step(bool on);
     void run_clocks(uint64_t n);
     void run_frames(int n);
 
@@ -83,6 +86,7 @@ public:
 private:
     std::string png_pixels() const;
     uint8_t default_read(uint8_t rom_latch, uint16_t addr) const;
+    void sync_verilator();
     void capture_video();
 
     std::unique_ptr<VerilatedContext> ctx_;
@@ -95,5 +99,7 @@ private:
 
     uint64_t clocks_ = 0, frames_ = 0;
     std::vector<uint8_t> frame_, drawing_;
+    bool verilator_step_ = false;
+    bool inputs_changed_ = true; // since the logic they feed was last evaluated
     int x_ = 0, line_ = 0, sync_low_ = 0;
 };

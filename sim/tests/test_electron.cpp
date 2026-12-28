@@ -90,6 +90,67 @@ static void test_frame_rate() {
     check_text(e, 40, 10, "\nOK\n");
 }
 
+// tick() skips Verilator's scheduler.  The results must be the same with it.
+static void test_stepping() {
+    struct Machine {
+        ElectronSim e;
+        std::vector<uint64_t> cycles;
+        uint32_t seed = 1;
+        uint64_t next = 0;
+        bool level = false;
+    } m[2];
+    for (auto &x : m) {
+        x.e.set_verilator_step(&x == &m[1]);
+        x.e.load_os(rom_dir + "/os.rom");
+        x.e.load_rom(10, rom_dir + "/basic.rom");
+        x.e.on_bus_cycle = [&x](const ElectronSim::BusCycle &b) {
+            x.cycles.push_back(b.clock << 32 | b.addr << 16 | b.data << 8 | b.rom_latch << 4 |
+                               b.read << 1 | b.sync);
+        };
+        // Pulses of random lengths on the cassette input, and the odd interrupt
+        x.e.on_clock = [&x] {
+            const uint64_t t = x.e.clocks();
+            if (t >= x.next) {
+                x.seed = x.seed * 1664525 + 1013904223;
+                x.next = t + 400 + (x.seed >> 16) % 8000;
+                x.e.set_cassette_in(x.level = !x.level);
+            }
+            if (t % 1000003 == 0) x.e.set_irq(true);
+            if (t % 1000003 == 40) x.e.set_irq(false);
+            if (t == 50000000) x.e.set_nmi(true);
+            if (t == 50000040) x.e.set_nmi(false);
+        };
+    }
+    const auto step = [&](const char *what, const std::function<void(ElectronSim &)> &fn) {
+        for (auto &x : m) fn(x.e);
+        const std::string w = std::string(" differ after ") + what;
+        check(!m[0].cycles.empty(), "no bus cycles");
+        check(m[0].cycles == m[1].cycles, "bus cycles" + w);
+        check(m[0].e.frame() == m[1].e.frame(), "pictures" + w);
+        check(m[0].e.sound() == m[1].e.sound() && m[0].e.motor() == m[1].e.motor() &&
+              m[0].e.cassette_out() == m[1].e.cassette_out(), "outputs" + w);
+        for (int a = 0; a < 0x8000; a++) check(m[0].e.peek(a) == m[1].e.peek(a), "RAM" + w);
+        for (auto &x : m) x.cycles.clear();
+    };
+    step("booting", [](ElectronSim &e) { e.reset(); e.run_frames(30); });
+    // The CPU only moves every 8 clocks or more, so try resets that start and end at
+    // different points between its cycles.
+    step("resets", [](ElectronSim &e) {
+        for (int i = 0; i < 64; i++) {
+            e.run_clocks(5003 + i);
+            e.reset(1 + i % 7);
+        }
+        e.run_frames(50);
+    });
+    step("sound", [](ElectronSim &e) { e.type("MO.2\nSO.1,-15,99,9\n"); });
+    step("tape", [](ElectronSim &e) { e.type("*CAT\n"); e.run_frames(20); });
+    // Changing over while it's running mustn't matter either.
+    step("changing over", [&](ElectronSim &e) {
+        e.set_verilator_step(&e == &m[0].e);
+        e.run_frames(5);
+    });
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*fn)(); } tests[] = {
         {"boot", test_boot},
@@ -97,6 +158,7 @@ int main(int argc, char **argv) {
         {"modes", test_modes},
         {"mode_register", test_mode_register},
         {"frame_rate", test_frame_rate},
+        {"stepping", test_stepping},
     };
     if (argc < 2) return fprintf(stderr, "usage: %s romdir [test]\n", argv[0]), 2;
     rom_dir = argv[1];

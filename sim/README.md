@@ -18,22 +18,43 @@ Homebrew no longer has GHDL, so get it from its
 
     make -j4 test GHDL=/opt/ghdl/bin/ghdl
 
-### A faster build
+### Options
 
-    make -j4 test PGO=1
+These work with any target, and each combination is built in its own directory:
 
-builds in `build/pgo` with link-time and profile-guided optimization, which is
-about 20% faster. It builds the simulator twice, and runs the tape test in between
-to find out which code matters, so that test has to pass. It works with
-`make elkulator` too. It needs clang and `llvm-profdata`, which are part of the
-command line tools on macOS; it hasn't been tried on Linux.
+* `PGO=1` uses link-time and profile-guided optimization, which is about 15% faster.
+  It builds the simulator twice, and runs the tape test in between to find out which
+  code matters, so that test has to pass. It needs clang and `llvm-profdata`, which
+  are part of the command line tools on macOS; it hasn't been tried on Linux.
+* `MMC=1` includes the 6522 at `FCB0` that drives the SD card. Real Electrons don't
+  have one, and it slows everything down by about half. No SD card is simulated.
+* `STEP=verilator` uses Verilator's own scheduler; see below.
+
+Times for the tape test, which is 12.9 seconds of emulated time, on an M2 MacBook Air:
+
+| Options | Time |
+|---|---|
+| `PGO=1` | 8.7s |
+| none | 10.4s |
+| `MMC=1 PGO=1` | 13.4s |
+| `STEP=verilator` | 22.2s |
+
+### Stepping
+
+All of the logic runs on the rising edge of the 16MHz clock, so `tick()` calls the code
+Verilator generates for that directly, instead of having `eval()` look for clock edges.
+That isn't a public interface, so `gen_step.py` reads the details from the generated
+code, and stops the build if it doesn't recognise it. That could happen with a different
+version of Verilator (this was written with 5.054); `STEP=verilator` will still work.
+The `stepping` test checks that both ways give the same results.
 
 ## What is simulated
 
 `rtl/electron_sim_top.vhd` connects the T65 to `ElectronULA.vhd`, with the
-generics that `ElectronULA_max10.vhd` uses. It leaves out the rest of the MAX 10
-top level (SDRAM and flash controllers, Mega Games Cartridge, Plus 1, USB serial)
-and Mode 7. ROMs are read directly by the C++ code instead.
+generics that `ElectronULA_max10.vhd` uses, apart from `IncludeMMC`. It leaves
+out the rest of the MAX 10 top level (SDRAM and flash controllers, Mega Games
+Cartridge, Plus 1, USB serial) and Mode 7, and the SD card interface unless it's
+built with `MMC=1`. ROMs are read directly by the C++ code instead.
 
 ## Testing a game
 
